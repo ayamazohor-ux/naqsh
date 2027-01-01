@@ -26,6 +26,7 @@ button{background:transparent;border:1.5px solid #eef6ee;border-radius:8px}
 button.main{background:#f0a05a;border-color:#f0a05a;color:#26150a;font-weight:600}
 :focus-visible{outline:3px solid #ffd9a8;outline-offset:2px}
 .bad{color:#ffd0a6}.row{margin-bottom:12px}
+polli-connect:not(.in) button{background:#eef6ee}
 footer{margin-top:28px;font-size:15px}a{color:inherit}
 </style>
 </head>
@@ -130,7 +131,7 @@ function now(){const s=strokes[drawn];$('#now').textContent=thinking?t().think:s
 async function plan(change){
   const mine=gen;thinking=true;now();
   try{
-    const r=await askJSON(`You are a henna artist drawing a circular medallion by hand, from the centre outward. Choose strokes that express the subject; do not fall back on a standard flower. Every stroke repeats "fold" times around the circle. Shapes: petal, leaf, dots (three in a line outward), ring (plain circle), arch (scalloped border), spiral, vine (wavy circle with "fold" waves), line (your own shape: "points" is 3 to 10 [r, t] pairs, r is distance from the centre 0 to 1, t is sideways position within one repeat -0.5 to 0.5). "r" is where the stroke starts, 0 centre to 1 edge; "size" is how far it reaches outward, 0.03 to 0.35; "turn" 0.5 places it between the previous repeats; "width" 1 fine to 5 bold. Fill the circle from r 0 to about 0.95 without large gaps, vary fold (related numbers such as 6, 12, 24) and width, and use "line" at least twice for shapes that belong to this subject. "say" is a short spoken remark in ${LANGNAME[lang]} about why this stroke, under 12 words. Format: {"strokes":[{"shape":"petal","r":0.1,"size":0.1,"fold":8,"turn":0,"width":2,"say":""}]}`,
+    const r=await askJSON(`You are a henna artist drawing a circular medallion by hand, from the centre outward. Choose strokes that express the subject; do not fall back on a standard flower. Every stroke repeats "fold" times around the circle. Shapes: petal, leaf, dots (three in a line outward), ring (plain circle), arch (scalloped border), spiral, vine (wavy circle with "fold" waves), line (your own shape: "points" is 3 to 10 [r, t] pairs, r is distance from the centre 0 to 1, t is sideways position within one repeat -0.5 to 0.5). "r" is where the stroke starts, 0 centre to 1 edge; "size" is how far it reaches outward, 0.03 to 0.35; "turn" 0.5 places it between the previous repeats; "width" 1 fine to 5 bold. Start each stroke near where the last one ended, so they sit side by side instead of tangling, and fill the circle from r 0 to about 0.95 without large gaps, vary fold (related numbers such as 6, 12, 24) and width, and use "line" at least twice for shapes that belong to this subject. "say" is a short spoken remark in ${LANGNAME[lang]} about why this stroke, under 12 words. Format: {"strokes":[{"shape":"petal","r":0.1,"size":0.1,"fold":8,"turn":0,"width":2,"say":""}]}`,
       change?JSON.stringify({subject:topic,already_drawn:strokes.map(({say,demo,...x})=>x),request:change,task:'Add 4 to 7 new strokes that answer the request. They go on top; nothing can be erased.'}):JSON.stringify({subject:topic,task:'Draw 12 to 16 strokes.'}));
     const fresh=(r.strokes||[]).slice(0,18).map(clean).filter(Boolean);
     if(mine!==gen)return;if(fresh.length<(change?1:5))throw new Error('shape');
@@ -152,6 +153,7 @@ function render(){
   }
   u.append(el('label',{htmlFor:'sp',textContent:t().speed}),el('input',{type:'range',id:'sp',min:1,max:10,value:speed,oninput:e=>speed=+e.target.value}));
 }
+connect.addEventListener('change',()=>connect.classList.toggle('in',!!key()));
 repaint();
 setLang(lang);
 </script>
