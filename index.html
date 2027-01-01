@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Naqsh</title>
+<meta name="description" content="Watch an AI draw a henna medallion by hand, one stroke at a time.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marhey:wght@400;600&display=swap">
+<script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;line-height:1.55}p{margin:0 0 12px}button,textarea,input{font:inherit;color:inherit}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}h1{flex:1 1 200px;margin:0;line-height:1.15}
+button{min-height:44px;padding:8px 16px;cursor:pointer}button:disabled{opacity:.5;cursor:default}textarea,input{width:100%;padding:10px 12px}
+.row{display:flex;flex-wrap:wrap;gap:8px}#msg{min-height:1.55em;margin:8px 0}footer img{display:block;margin-bottom:8px}
+body{background:#0f4a47;color:#eef6ee;font-family:Marhey,system-ui,sans-serif;font-size:17px}
+.wrap{max-width:1040px;margin:auto;padding:18px 20px 32px}
+h1{font-size:34px;font-weight:600}
+main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(270px,1fr);gap:26px;align-items:start}
+@media(max-width:780px){main{grid-template-columns:minmax(0,1fr)}}
+canvas{width:100%;aspect-ratio:1;border-radius:50%;background:#f3e3d2;display:block}
+#now{min-height:3.1em;font-size:20px;line-height:1.5}
+label{display:block;margin-bottom:4px}
+input[type=text]{background:#fff;color:#14302e;border:0;border-radius:8px;margin-bottom:10px}
+input[type=range]{padding:0;accent-color:#f0a05a;height:32px}
+button{background:transparent;border:1.5px solid #eef6ee;border-radius:8px}
+button.main{background:#f0a05a;border-color:#f0a05a;color:#26150a;font-weight:600}
+:focus-visible{outline:3px solid #ffd9a8;outline-offset:2px}
+.bad{color:#ffd0a6}.row{margin-bottom:12px}
+footer{margin-top:28px;font-size:15px}a{color:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1></h1><button id="lang" type="button"></button><polli-connect budget="1" expiry="7" models="openai/gpt-5.4-nano"></polli-connect></header>
+<p id="intro"></p>
+<main><canvas id="c" width="1000" height="1000" role="img"></canvas>
+<section><p id="now" role="status"></p><div id="ui"></div><p id="msg" role="status"></p></section></main>
+<footer><a href="https://pollinations.ai/?ref=badge"><img src="https://raw.githubusercontent.com/pollinations/pollinations/main/packages/ui/src/brand/badge-made-with.svg" alt="Made with pollinations.ai"></a><span id="foot"></span></footer>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+const C={
+en:{other:'العربية',connect:'Connect your Pollinations account at the top first. Each turn uses a tiny amount of your balance.',wait:'One moment…',empty:'Write something first.',
+ e401:'Your connection has expired. Connect again and retry.',e402:'This connection can’t pay for a turn. Disconnect, then connect again with some budget.',err:'That didn’t go through. Nothing you wrote was lost, so try again.'},
+ar:{other:'English',connect:'اربط حسابك في Pollinations من أعلى الصفحة أولًا. كل دور يستهلك مبلغًا صغيرًا جدًا من رصيدك.',wait:'لحظة…',empty:'اكتب شيئًا أولًا.',
+ e401:'انتهت صلاحية الربط. اربط حسابك مجددًا ثم أعد المحاولة.',e402:'هذا الربط لا يكفي لدفع تكلفة الدور. افصل الحساب ثم اربطه مجددًا مع ميزانية.',err:'لم ينجح الطلب. ما كتبته لم يضع، فأعد المحاولة.'}};
+let lang=(navigator.language||'').startsWith('ar')?'ar':'en';
+const t=()=>({...C[lang],...T[lang]});
+const LANGNAME={en:'English',ar:'clear Modern Standard Arabic'};
+const connect=$('polli-connect'),key=()=>connect.apiKey||null;
+function say(text,bad){const m=$('#msg');if(m){m.textContent=text;m.className=bad?'bad':''}}
+async function askJSON(system,user,extra={}){
+  const r=await fetch('https://gen.pollinations.ai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key(),'Content-Type':'application/json'},
+    body:JSON.stringify({model:'openai/gpt-5.4-nano',messages:[{role:'system',content:system+' Reply with JSON only.'},{role:'user',content:user}],...extra})});
+  if(!r.ok)throw Object.assign(new Error('api'),{status:r.status});
+  const s=(await r.json()).choices?.[0]?.message?.content||'';
+  return JSON.parse(s.slice(s.indexOf('{'),s.lastIndexOf('}')+1));
+}
+// Runs one paid turn: blocks double clicks, and explains what went wrong.
+let busy=false;
+async function turn(fn){
+  if(busy)return;
+  if(!key())return say(t().connect,true);
+  busy=true;say(t().wait);document.querySelectorAll('[data-go]').forEach(b=>b.disabled=true);
+  try{await fn();say('')}
+  catch(e){say(e.status===401?t().e401:e.status===402||e.status===403?t().e402:t().err,true)}
+  finally{busy=false;document.querySelectorAll('[data-go]').forEach(b=>b.disabled=false)}
+}
+function setLang(l){lang=l;document.documentElement.lang=l;document.documentElement.dir=l==='ar'?'rtl':'ltr';document.title=t().title;
+  $('h1').textContent=t().title;$('#lang').textContent=t().other;$('#lang').lang=l==='ar'?'en':'ar';$('#intro').textContent=t().intro;$('#foot').textContent=t().foot;render()}
+$('#lang').onclick=()=>{if(!busy)setLang(lang==='ar'?'en':'ar')};
+connect.addEventListener('change',()=>{if(key())say('')});
+const T={
+en:{title:'Naqsh',intro:'Name a mood, a place or a memory. An AI plans a henna medallion for it, then draws it by hand from the centre out, telling you about each stroke.',
+ foot:'A model chooses every stroke. The page draws each one and repeats it around the circle, as a henna artist would.',
+ label:'What should it be about?',ph:'the sea at night',go:'Start drawing',more:'What should it add or change next?',moreph:'more leaves near the edge',add:'Keep drawing',pause:'Pause',play:'Continue',save:'Save as PNG',fresh:'New medallion',speed:'Hand speed',demo:'Watch a sample',
+ idle:'The cloth is ready.',think:'Mixing the henna…',done:n=>`Finished, with ${n} strokes.`,canvas:'Henna medallion',
+ d:['A small flower to begin','A ring to hold it','Petals opening outward','Dots, like seeds','Leaves leaning with the wind','A vine all the way round','Arches for the border','A last row of dots']},
+ar:{title:'نقش',intro:'اكتب شعورًا أو مكانًا أو ذكرى. يخطط الذكاء الاصطناعي نقش حناء يناسبها، ثم يرسمه بيده من المركز إلى الخارج ويحدثك عن كل خط.',
+ foot:'النموذج يختار كل خط. والصفحة ترسمه وتكرره حول الدائرة كما تفعل النقّاشة.',
+ label:'عمّ يكون النقش؟',ph:'البحر ليلًا',go:'ابدأ الرسم',more:'ماذا يضيف أو يغيّر بعد ذلك؟',moreph:'أوراق أكثر قرب الحافة',add:'أكمل الرسم',pause:'إيقاف مؤقت',play:'متابعة',save:'احفظ الصورة',fresh:'نقش جديد',speed:'سرعة اليد',demo:'شاهد نموذجًا',
+ idle:'القماش جاهز.',think:'نخلط الحناء…',done:n=>`اكتمل النقش. عدد الخطوط: ${n}.`,canvas:'نقش حناء دائري',
+ d:['زهرة صغيرة للبداية','حلقة تحيط بها','بتلات تنفتح إلى الخارج','نقاط كالبذور','أوراق تميل مع الريح','غصن يدور حولها','أقواس للحافة','صف أخير من النقاط']}};
+const ctx=$('#c').getContext('2d'),TAU=Math.PI*2,SHAPES=['petal','leaf','dots','ring','arch','spiral','vine','line'];
+let strokes=[],drawn=0,topic='',ask='',playing=true,speed=5,raf=0,progress=0,gen=0,thinking=false;
+const num=(v,lo,hi,d)=>{v=Number(v);return Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):d};
+// The model's strokes use a polar grid: r from 0 (centre) to 1 (edge), turn as a share of one repeat.
+function clean(x){
+  if(!SHAPES.includes(x?.shape))return null;
+  const o={shape:x.shape,r:num(x.r,0,.97,.3),size:num(x.size,.02,.45,.12),fold:Math.round(num(x.fold,1,32,8)),turn:num(x.turn,-1,1,0),width:num(x.width,1,5,2),say:String(x.say||'').slice(0,140)};
+  if(o.shape==='line'){o.points=(Array.isArray(x.points)?x.points:[]).slice(0,12).filter(Array.isArray).map(p=>[num(p[0],0,1,.5),num(p[1],-1,1,0)]);if(o.points.length<2)return null}
+  o.size=Math.min(o.size,1-o.r);return o;
+}
+// Returns pen paths as canvas points, one list per pen-down movement.
+function paths(s){
+  const out=[],step=TAU/s.fold,pt=(r,a)=>[500+Math.cos(a-TAU/4)*r*480,500+Math.sin(a-TAU/4)*r*480],seq=(n,f)=>Array.from({length:n+1},(_,i)=>f(i/n));
+  if(s.shape==='ring')return [seq(160,u=>pt(s.r,u*TAU))];
+  if(s.shape==='vine')return [seq(400,u=>pt(s.r+Math.sin(u*TAU*s.fold)*s.size/3,u*TAU))];
+  for(let k=0;k<s.fold;k++){
+    const a=(k+s.turn)*step,w=Math.min(step*.46,s.size/Math.max(s.r+s.size/2,.08)*.55);
+    if(s.shape==='petal')out.push(seq(40,u=>pt(s.r+s.size*Math.sin(u*Math.PI),a+w*Math.cos(u*Math.PI)*(1-.25*Math.sin(u*Math.PI)))));
+    if(s.shape==='arch'){for(const m of [1,.55])out.push(seq(30,u=>pt(s.r+s.size*m*Math.sin(u*Math.PI),a-step/2*m+step*m*u)))}
+    if(s.shape==='leaf'){const lean=w*.8;out.push(seq(40,u=>{const v=u<.5?u*2:2-u*2,side=u<.5?1:-1;return pt(s.r+s.size*v,a+lean*v+side*w*.55*Math.sin(v*Math.PI))}));out.push(seq(10,u=>pt(s.r+s.size*u*.8,a+lean*u*.8)))}
+    if(s.shape==='dots')for(let i=0;i<3;i++){const c=pt(Math.min(s.r+i*s.size/3,.98),a),q=7-i*1.8;out.push(Object.assign(seq(8,u=>[c[0]+Math.cos(u*TAU)*q/2,c[1]+Math.sin(u*TAU)*q/2]),{dot:q}))}
+    if(s.shape==='spiral'){const c=pt(s.r+s.size/2,a),R=s.size*240;out.push(seq(60,u=>[c[0]+Math.cos(u*TAU*2.2+a)*R*(1-u*.9),c[1]+Math.sin(u*TAU*2.2+a)*R*(1-u*.9)]))}
+    if(s.shape==='line')out.push(seq(40,u=>{const i=Math.min(Math.floor(u*(s.points.length-1)),s.points.length-2),f=u*(s.points.length-1)-i,e=f*f*(3-2*f),[r1,t1]=s.points[i],[r2,t2]=s.points[i+1];return pt(r1+(r2-r1)*f,a+(t1+(t2-t1)*e)*step)}));
+  }
+  return out;
+}
+const total=ps=>ps.reduce((n,p)=>n+p.length,0);
+function ink(s,ps,from,to){
+  ctx.strokeStyle=ctx.fillStyle='#7a2e12';ctx.lineCap=ctx.lineJoin='round';let n=0;
+  for(const p of ps){for(let i=0;i<p.length;i++,n++){if(n<from||n>=to)continue;
+    if(p.dot){if(i===0){const c=p[0];ctx.beginPath();ctx.arc(c[0]-p.dot/2,c[1],p.dot,0,TAU);ctx.fill()}continue}
+    if(i){ctx.lineWidth=s.width*1.7*(.65+.35*Math.sin(i/p.length*Math.PI));ctx.beginPath();ctx.moveTo(...p[i-1]);ctx.lineTo(...p[i]);ctx.stroke()}}}
+}
+function repaint(){ctx.clearRect(0,0,1000,1000);ctx.fillStyle='#f3e3d2';ctx.fillRect(0,0,1000,1000);strokes.slice(0,drawn).forEach(s=>{const p=paths(s);ink(s,p,0,total(p))})}
+let cur=null;
+function tick(){
+  raf=0;if(!playing||drawn>=strokes.length)return;
+  const s=strokes[drawn];if(!cur||cur.s!==s){cur={s,ps:paths(s)};progress=0;now()}
+  const n=total(cur.ps),next=Math.min(n,progress+Math.max(1,Math.round(speed*speed*.35*Math.max(1,n/500))));
+  ink(s,cur.ps,progress,next);progress=next;
+  if(next>=n){drawn++;progress=0;cur=null;if(drawn===strokes.length)return render()}
+  raf=requestAnimationFrame(tick);
+}
+function run(){if(!raf)raf=requestAnimationFrame(tick)}
+function now(){const s=strokes[drawn];$('#now').textContent=thinking?t().think:s?(s.demo!=null?t().d[s.demo]:s.say):strokes.length?t().done(strokes.length):t().idle;$('#now').dir='auto'}
+async function plan(change){
+  const mine=gen;thinking=true;now();
+  try{
+    const r=await askJSON(`You are a henna artist drawing a circular medallion by hand, from the centre outward. Choose strokes that express the subject; do not fall back on a standard flower. Every stroke repeats "fold" times around the circle. Shapes: petal, leaf, dots (three in a line outward), ring (plain circle), arch (scalloped border), spiral, vine (wavy circle with "fold" waves), line (your own shape: "points" is 3 to 10 [r, t] pairs, r is distance from the centre 0 to 1, t is sideways position within one repeat -0.5 to 0.5). "r" is where the stroke starts, 0 centre to 1 edge; "size" is how far it reaches outward, 0.03 to 0.35; "turn" 0.5 places it between the previous repeats; "width" 1 fine to 5 bold. Fill the circle from r 0 to about 0.95 without large gaps, vary fold (related numbers such as 6, 12, 24) and width, and use "line" at least twice for shapes that belong to this subject. "say" is a short spoken remark in ${LANGNAME[lang]} about why this stroke, under 12 words. Format: {"strokes":[{"shape":"petal","r":0.1,"size":0.1,"fold":8,"turn":0,"width":2,"say":""}]}`,
+      change?JSON.stringify({subject:topic,already_drawn:strokes.map(({say,demo,...x})=>x),request:change,task:'Add 4 to 7 new strokes that answer the request. They go on top; nothing can be erased.'}):JSON.stringify({subject:topic,task:'Draw 12 to 16 strokes.'}));
+    const fresh=(r.strokes||[]).slice(0,18).map(clean).filter(Boolean);
+    if(mine!==gen)return;if(fresh.length<(change?1:5))throw new Error('shape');
+    strokes.push(...fresh);playing=true;ask='';
+  }finally{thinking=false;render()}
+  run();
+}
+const DEMO=[['petal',.02,.09,6,0,3],['ring',.14,.02,1,0,2],['petal',.16,.17,12,0,2],['dots',.36,.07,12,.5,2],['leaf',.4,.17,12,0,2],['vine',.64,.09,12,0,3],['arch',.72,.14,24,0,2],['dots',.9,.05,24,.5,2]];
+function clear(){gen++;strokes=[];drawn=0;cur=null;progress=0;repaint()}
+function render(){
+  $('#c').setAttribute('aria-label',t().canvas+(topic?': '+topic:''));const u=$('#ui');u.replaceChildren();now();
+  const active=drawn<strokes.length,b=(x,f,m,go)=>{const e=el('button',{type:'button',textContent:x,onclick:f,className:m?'main':''});if(go)e.dataset.go=1;if(go&&busy)e.disabled=true;return e};
+  if(!strokes.length)u.append(el('label',{htmlFor:'i',textContent:t().label}),el('input',{type:'text',id:'i',maxLength:120,placeholder:t().ph,value:topic,oninput:e=>topic=e.target.value}),
+    el('div',{className:'row'},b(t().go,()=>{if(!topic.trim())return say(t().empty,true);turn(()=>plan())},true,true),b(t().demo,()=>{clear();strokes=DEMO.map(([shape,r,size,fold,turn,width],demo)=>({shape,r,size,fold,turn,width,demo}));playing=true;render();run()},false,true)));
+  else{
+    if(active)u.append(el('div',{className:'row'},b(playing?t().pause:t().play,()=>{playing=!playing;render();run()},true)));
+    else if(topic.trim())u.append(el('label',{htmlFor:'i',textContent:t().more}),el('input',{type:'text',id:'i',maxLength:160,placeholder:t().moreph,value:ask,oninput:e=>ask=e.target.value}),el('div',{className:'row'},b(t().add,()=>{if(!ask.trim())return say(t().empty,true);turn(()=>plan(ask.trim()))},true,true)));
+    u.append(el('div',{className:'row'},b(t().save,()=>{const a=el('a',{href:$('#c').toDataURL('image/png'),download:'naqsh.png'});a.click()}),b(t().fresh,()=>{topic='';clear();render()},false,true)));
+  }
+  u.append(el('label',{htmlFor:'sp',textContent:t().speed}),el('input',{type:'range',id:'sp',min:1,max:10,value:speed,oninput:e=>speed=+e.target.value}));
+}
+repaint();
+setLang(lang);
+</script>
+</body>
+</html>
